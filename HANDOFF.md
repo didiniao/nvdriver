@@ -4,7 +4,7 @@ Written 2026-11-23 UTC for an agent taking over; updated **2026-11-24 07:00 UTC*
 of every step, is preserved unchanged as `reports/HANDOFF-history-through-2026-11-20.md`. This
 file is the current entry point; go to the history file for detail on any item.
 
-## 0-V. Host 10.1.1.200 runs nvidia_rs; cuInit fix (PR #967) verified on a V100-PCIE; master build breakage fixed by #976 (2026-12-08 UTC)
+## 0-V. Hosts 10.1.1.200 and 10.1.1.122 run nvidia_rs; cuInit fix (PR #967) verified on both V100 boards; master build breakage fixed by #976 (2026-12-08 UTC)
 
 - **Installed and verified on `10.1.1.200`** (`msi-MS-7A20`, 1x Tesla V100-PCIE-32GB, Ubuntu 24.04,
   kernel `7.0.0-44-generic`, userspace `580.196.07`) from `/home/msi/nvdriver`. Evidence:
@@ -31,13 +31,25 @@ file is the current entry point; go to the history file for detail on any item.
   `INVALID_STATE`, exhaustion-only -> `TIMEOUT`) - the point CodeRabbit raised on PR #981. A fresh
   install from current master picks all of it up; this section rides #981 as a docs-only change,
   after Lolzen noted #976 already covers the code.
-- **Install trap that cost one failed run (`INSTALL_RC=2`).** Launching `sudo env ... ./install.sh`
-  makes the build run as root; `utils.mk` resolves rustc via `$(HOME)/.cargo/bin`, which then points
-  at `/root`, so RUSTC is empty, every cargo invocation dies with an ignored `Error 127`, and the
-  stale Rust archives get reused - modpost then fails on symbols introduced by the merged C/Rust
-  changes. Run `install.sh` as the normal user with cargo in `PATH` (its internal `sudo` calls work
-  off cached credentials); an earlier "successful" install only worked because nothing needed a Rust
-  recompile.
+- **Host `10.1.1.122` (`cloud`, 1x Tesla V100-SXM2-32GB, kernel `6.8.0-151-generic`) reinstalled from
+  current master `793ed464` the same day.** Its userspace moved to `580.196.07` since the December
+  install (then `.178.04`, the reference version needing no override), so this one takes
+  `driver_version=580.196.07`, plus `v100_hbm_ndiv=82` per the SXM2 field report's HBM-unlock arm.
+  Same result as host 200: all gates green, srcversion built == loaded (`7F1DE2CA…`), stock modules
+  gone, `uvm_sysfs_compat` auto-prepend keeps `/sys/module/nvidia_uvm -> nvidia_rs` live,
+  `cuInit=0` / 1 device, HBM held 1107 MHz under load, taint 12289 (the `P` bit is this morning's
+  stock session; it drops to 12288 on reboot), and the Strata q4lite lane served a real ~84k-token
+  eval at ~134 tok/s while pulling its KV cache tier from host 200.
+- **Two install-invocation traps, each cost one failed run.** (1) `sudo env ... ./install.sh` without
+  preserving `HOME`: the build runs as root, `utils.mk` resolves rustc via `$(HOME)/.cargo/bin` ->
+  `/root`, RUSTC is empty, every cargo invocation dies with an ignored `Error 127`, stale Rust
+  archives get reused, and modpost then fails on symbols introduced by the merged C/Rust changes
+  (host 200, `INSTALL_RC=2`; an earlier "successful" install only worked because nothing triggered a
+  Rust recompile). (2) Running `install.sh` as the normal user while relying on a cached sudo ticket:
+  in a tty-less nohup session the internal `sudo` calls have neither a terminal to prompt nor a
+  valid timestamp and fail at the first privileged step (host 122, first attempt). The one
+  invocation that satisfies both hosts keeps the user's HOME inside a single root wrapper:
+  `sudo env HOME=/home/<user> PATH="/home/<user>/.cargo/bin:$PATH" SKIP_VOLTA_FOREVER=1 MODPROBE_ARGS="..." ./install.sh`.
 
 ## 0-U. GMCAPI path upstreamed into master in eight PRs (2026-12-06 UTC)
 
