@@ -4,6 +4,41 @@ Written 2026-11-23 UTC for an agent taking over; updated **2026-11-24 07:00 UTC*
 of every step, is preserved unchanged as `reports/HANDOFF-history-through-2026-11-20.md`. This
 file is the current entry point; go to the history file for detail on any item.
 
+## 0-V. Host 10.1.1.200 runs nvidia_rs; cuInit fix (PR #967) verified on a V100-PCIE; master build breakage fixed by #976 (2026-12-08 UTC)
+
+- **Installed and verified on `10.1.1.200`** (`msi-MS-7A20`, 1x Tesla V100-PCIE-32GB, Ubuntu 24.04,
+  kernel `7.0.0-44-generic`, userspace `580.196.07`) from `/home/msi/nvdriver`. Evidence:
+  `INSTALL_RC=0` with all conformance gates passed (`check_kernel_module.py`, uvm/modeset symbol
+  conformance); GPU bound to `nvidia_rs`; `cuInit=0` with 1 device; HBM at 1107 MHz
+  (`v100_hbm_ndiv=82` active), SM 1290 MHz; the Strata sc117 lane started, filled its GPU expert
+  cache (22.48 GiB VRAM), served `HTTP 200` on `:8086/v1` and generated tokens from a real chat
+  completion. The A/B worktree `/home/msi/nvdrv-5879` was removed afterwards.
+- **Root cause of `cuInit=999` (issue #855, fixed by PR #967 = `dab46bf6` on master).** libcuda
+  probes `/sys/module/nvidia_uvm/initstate`; when it is missing, libcuda falls back to
+  `nvidia-modprobe -u`, which our modprobe config blocks (`install nvidia_uvm /bin/false`) and the
+  init fails. The fix is the `uvm_sysfs_compat=1` module parameter, which creates
+  `/sys/module/nvidia_uvm -> nvidia_rs`; `install.sh` prepends it automatically for standalone
+  installs. Second half of the trap: after a reload the `/dev/nvidia-uvm` node must be recreated
+  (`tools/bind_dev_nodes.sh --bind`); a stale node from an earlier UVM major/minor returns `ENXIO`
+  on open and still surfaces as 999. Both halves were confirmed by strace before/after the fix.
+- **Master tip `0b4fed54` briefly did not compile**: `rd32` not in scope in
+  `src/rmapi/r620_translate.rs`, missing field `source` in `NvkmsModeTiming` plus a type mismatch
+  in `src/nvkms/modes.rs`. Fixed by Eric Hartford's post-merge integration branch, merged as
+  **#976** (`312533f5`), with the parity ledger refreshed after it in #979. Host 200 was installed
+  from that branch's pre-merge tip (`c7f7ea4c`, local branch `fix-post-merge` there); for the fix
+  files its tree matches master, except that master additionally carries the checked Pascal poll
+  hardening added during #976 review (`poll_mmu_ctrl_checked`: bus-loss/read error ->
+  `INVALID_STATE`, exhaustion-only -> `TIMEOUT`) - the point CodeRabbit raised on PR #981. A fresh
+  install from current master picks all of it up; this section rides #981 as a docs-only change,
+  after Lolzen noted #976 already covers the code.
+- **Install trap that cost one failed run (`INSTALL_RC=2`).** Launching `sudo env ... ./install.sh`
+  makes the build run as root; `utils.mk` resolves rustc via `$(HOME)/.cargo/bin`, which then points
+  at `/root`, so RUSTC is empty, every cargo invocation dies with an ignored `Error 127`, and the
+  stale Rust archives get reused - modpost then fails on symbols introduced by the merged C/Rust
+  changes. Run `install.sh` as the normal user with cargo in `PATH` (its internal `sudo` calls work
+  off cached credentials); an earlier "successful" install only worked because nothing needed a Rust
+  recompile.
+
 ## 0-U. GMCAPI path upstreamed into master in eight PRs (2026-12-06 UTC)
 
 Sections 0-P and 0-615 below are the branch history (`nv615`, `nv615-renew`, `ada-profiles`); this is how that work
